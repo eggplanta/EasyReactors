@@ -3,6 +3,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Callable, Literal
 
+import numpy as np
 import sympy
 
 R = 8.314462618
@@ -14,8 +15,12 @@ def _val(p: Param, T: float) -> float:
     return p(T) if callable(p) else float(p)
 
 
+def _pos(v):
+    return np.maximum(v, 0.0) if isinstance(v, np.ndarray) else max(v, 0.0)
+
+
 def _driving(C: dict[str, float], T: float, basis: Basis) -> dict[str, float]:
-    C = {k: max(v, 0.0) for k, v in C.items()}
+    C = {k: _pos(v) for k, v in C.items()}
     return C if basis == "C" else {k: v * R * T for k, v in C.items()}
 
 
@@ -92,7 +97,7 @@ class MichaelisMenten:
     substrate: str
 
     def __call__(self, C, T):
-        S = max(C.get(self.substrate, 0.0), 0.0)
+        S = _pos(C.get(self.substrate, 0.0))
         return _val(self.vmax, T) * S / (_val(self.Km, T) + S)
 
 
@@ -118,7 +123,9 @@ class Expression:
         if unknown:
             raise ValueError(f"Undefined symbols: {unknown}")
         self._names = names
-        self._f = sympy.lambdify([sympy.Symbol(n) for n in names], self.expr, "math")
+        args = [sympy.Symbol(n) for n in names]
+        self._f = sympy.lambdify(args, self.expr, "math")
+        self._fv = sympy.lambdify(args, self.expr, "numpy")
 
     def __call__(self, C, T):
         args = []
@@ -126,9 +133,11 @@ class Expression:
             if n == "T":
                 args.append(T)
             elif n.startswith("C_"):
-                args.append(max(C.get(n[2:], 0.0), 0.0))
+                args.append(_pos(C.get(n[2:], 0.0)))
             elif n.startswith("p_"):
-                args.append(max(C.get(n[2:], 0.0), 0.0) * R * T)
+                args.append(_pos(C.get(n[2:], 0.0)) * R * T)
             else:
                 args.append(_val(self.params[n], T))
+        if any(isinstance(a, np.ndarray) for a in args):
+            return np.asarray(self._fv(*args), float)
         return float(self._f(*args))

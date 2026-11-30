@@ -84,3 +84,38 @@ def test_monotonic_kinetics_single_state_no_warning():
         warnings.simplefilter("error")
         res = CSTR(rs).simulate(feed(), TAU * V0)
     assert res.conversion("A") == pytest.approx(k * TAU / (1 + k * TAU), rel=1e-10)
+
+
+# Vectorized scan matches the scalar scan
+
+from easyreactors.core import LHHW, Expression, MichaelisMenten, PowerLaw, Reversible
+from easyreactors.reactors import cstr as cstr_mod
+
+LAWS = {
+    "power": ("A -> B", PowerLaw(0.02, {"A": 1.5})),
+    "reversible": ("A <=> B", Reversible(0.05, {"A": 1}, {"B": 1}, 3.0)),
+    "lhhw": ("A -> B", LHHW(0.5, {"A": 1}, {"A": 2.0, "B": 0.5}, 2.0, basis="C")),
+    "michaelis": ("A -> B", MichaelisMenten(1.0, 0.5, "A")),
+    "expression": ("A -> B", Expression("k*C_A/(1 + K*C_A)^2", k=k1, K=K)),
+    "callable": ("A -> B", inhibited),
+}
+
+
+@pytest.mark.parametrize("name", LAWS)
+@pytest.mark.parametrize("phase", ["liquid", "gas"])
+def test_vectorized_scan_matches_scalar(name, phase, monkeypatch):
+    eq, law = LAWS[name]
+    rs = ReactionSet([Reaction(eq, law)])
+    f = feed() if phase == "liquid" else Stream.gas({"A": 0.8, "I": 0.2}, 500.0, 2e5)
+    V = TAU * V0 if phase == "liquid" else 5.0
+    fast = CSTR(rs).steady_states(f, V)
+    seen = []
+    orig = cstr_mod._safe_many
+    monkeypatch.setattr(cstr_mod, "_safe_many", lambda g, p: seen.append(orig(g, p)) or None)
+    slow = CSTR(rs).steady_states(f, V)
+    assert seen and seen[0] is not None
+    assert np.allclose(fast.G, slow.G, rtol=1e-12, atol=1e-12, equal_nan=True)
+    assert len(fast.states) == len(slow.states)
+    for a, b in zip(fast.states, slow.states):
+        assert a.outlet.F == pytest.approx(b.outlet.F, rel=1e-10, abs=1e-12)
+    assert fast.stable == slow.stable

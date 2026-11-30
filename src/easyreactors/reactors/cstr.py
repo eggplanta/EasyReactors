@@ -96,9 +96,18 @@ class CSTR:
         def g(xi):
             return omega(F0 + nu.T @ xi) * V - xi
 
+        def g_many(pts):
+            rx = rxns.reactions[0]
+            if rx.catalytic and rho is None:
+                raise ValueError(f"Catalytic reaction needs bulk density rho_b: {rx.equation}")
+            C = feed.conc(dict(zip(species, F0[:, None] + np.outer(nu[0], pts))))
+            r = rx.species_rates(C, feed.T)[rx.ref] / rx.nu[rx.ref]
+            return np.broadcast_to(r * (rho if rx.catalytic else 1.0), pts.shape) * V - pts
+
         bounds = [_extent_bounds(F0, row) for row in nu]
         if len(rxns.reactions) == 1:
-            xis, x, G, R, axis = _scan_1d(g, bounds[0], n, F0, nu[0], species, rxns.reactions[0].ref, scale)
+            xis, x, G, R, axis = _scan_1d(g, bounds[0], n, F0, nu[0], species, rxns.reactions[0].ref, scale,
+                                          g_many)
         else:
             xis, x, G, R, axis = _multistart(g, bounds, F0, nu, scale, starts), None, None, None, "X"
         if not xis:
@@ -214,21 +223,24 @@ def _extent_bounds(F0, nu_row) -> tuple[float, float]:
     return (0.0 if not np.isfinite(lo) else lo), (0.0 if not np.isfinite(hi) else hi)
 
 
-def _scan_1d(g, bounds, n, F0, nu_row, species, ref, scale):
+def _scan_1d(g, bounds, n, F0, nu_row, species, ref, scale, g_many=None):
     lo, hi = bounds
     span = hi - lo
     if span <= 0:
         return [np.array([lo])], None, None, None, "X"
     edge = np.geomspace(1e-10, 0.5, 60)
     pts = np.unique(np.concatenate([np.linspace(lo, hi, n), lo + span * edge, hi - span * edge]))
-    gv = np.array([_safe(g, np.array([p]))[0] for p in pts])
+    gv = _safe_many(g_many, pts) if g_many is not None else None
+    if gv is None:
+        gv = np.array([_safe(g, np.array([p]))[0] for p in pts])
     f = lambda p: _safe(g, np.array([p]))[0]
     tol = 1e-12 * scale
-    roots = [p for p, v in zip(pts, gv) if abs(v) <= tol]
-    for j in range(len(pts) - 1):
-        a, b = gv[j], gv[j + 1]
-        if np.isfinite(a) and np.isfinite(b) and abs(a) > tol and abs(b) > tol and a * b < 0:
-            roots.append(brentq(f, pts[j], pts[j + 1], xtol=1e-14 * max(span, 1.0), rtol=1e-13))
+    with np.errstate(invalid="ignore"):
+        roots = list(pts[np.abs(gv) <= tol])
+        a, b = gv[:-1], gv[1:]
+        cross = np.isfinite(a) & np.isfinite(b) & (np.abs(a) > tol) & (np.abs(b) > tol) & (a * b < 0)
+    for j in np.flatnonzero(cross):
+        roots.append(brentq(f, pts[j], pts[j + 1], xtol=1e-14 * max(span, 1.0), rtol=1e-13))
     roots = _dedupe([np.array([r]) for r in sorted(roots)], span)
     i = species.index(ref)
     nr = -nu_row[i]
@@ -264,6 +276,19 @@ def _safe(g, xi):
             return np.asarray(g(xi), float)
     except (ValueError, ZeroDivisionError, OverflowError):
         return np.full(len(xi), np.nan)
+
+
+def _safe_many(g_many, pts):
+    try:
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gv = np.array(g_many(pts), float)
+    except Exception:
+        return None
+    if gv.shape != pts.shape:
+        return None
+    gv[~np.isfinite(gv)] = np.nan
+    return gv
 
 
 def _dedupe(xis, span, rtol=1e-6):

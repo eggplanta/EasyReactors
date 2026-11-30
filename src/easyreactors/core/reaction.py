@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Callable
 
+import numpy as np
+
 _ARROWS = re.compile(r"\s*(<=>|<->|<>|->|=>|=|>)\s*")
 _TERM = re.compile(r"^(\d+(?:[./]\d+)?)?\s*([A-Za-z(].*)$")
 
@@ -67,9 +69,13 @@ class Reaction:
         if self.ref is None:
             raise AmbiguousReference(f"Reference species not set for: {self.equation}")
         r = self.rate(C, T)
-        if r > 0 and any(C.get(s, 0.0) <= 0 for s in self.reactants):
-            r = 0.0
-        if r < 0 and any(C.get(s, 0.0) <= 0 for s in self.products):
-            r = 0.0
+        if any(isinstance(v, np.ndarray) for v in C.values()):
+            dead = lambda side: np.any([np.asarray(C.get(s, 0.0)) <= 0 for s in side], axis=0) if side else False
+            r = np.where((r > 0) & dead(self.reactants) | (r < 0) & dead(self.products), 0.0, r)
+        else:
+            if r > 0 and any(C.get(s, 0.0) <= 0 for s in self.reactants):
+                r = 0.0
+            if r < 0 and any(C.get(s, 0.0) <= 0 for s in self.products):
+                r = 0.0
         r /= abs(self.nu[self.ref])
         return {s: v * r for s, v in self.nu.items()}
