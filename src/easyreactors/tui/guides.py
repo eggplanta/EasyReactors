@@ -87,3 +87,21 @@ KINETICS = """
 
 The k printed with its units can be pasted into the Reactor tab.
 """ + COMMON
+
+FLOWSHEET = """
+## Flowsheet
+Build any process with feeds, reactors, mixers, splitters and heaters, recycles included.
+
+1. Add equipment with the **+** buttons. Each box has an **Inlet** list: pick where its stream comes from.
+   New boxes connect to the last free outlet automatically. Mixers take more inlets with **+ Inlet**.
+2. Write the **reactions** (and, with an energy balance, ΔHrx and the Cp in **Thermo**).
+3. Pick the **Mode** in *Problem*:
+   - *Simulate*: every field filled, get all streams.
+   - *Solve for unknowns*: add an **Unknown** (e.g. R1 · V, leave its field blank) and a **Spec**
+     (e.g. Overall X of A = 0.8). Unknowns and specs must be equal in number.
+   - *Optimize*: add **Variables** with min and max, pick what to maximize or minimize, and optional
+     **Constraints**.
+4. Press **Run**. A box with an error turns red.
+
+Splitter fractions: `0.3, 0.7` or `2/3,` (blank = the rest). Outlets are numbered 1, 2, ...
+""" + COMMON

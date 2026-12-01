@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -175,7 +176,7 @@ def test_app_examples_run():
         app = EasyReactors()
         out = {}
         async with app.run_test(size=(160, 50)) as pilot:
-            for tab in ("tab-reactor", "tab-network", "tab-trans", "tab-rtd", "tab-two", "tab-diff", "tab-kin"):
+            for tab in ("tab-reactor", "tab-network", "tab-flow", "tab-trans", "tab-rtd", "tab-two", "tab-diff", "tab-kin"):
                 app.query_one(TabbedContent).active = tab
                 await pilot.pause()
                 await app.action_example()
@@ -190,6 +191,7 @@ def test_app_examples_run():
     out = asyncio.run(run())
     assert out["tab-reactor"][0] == "EO"
     assert out["tab-network"][1] == "3.02 m3"
+    assert out["tab-flow"][:2] == ["s1", "F1 → R1"]
     assert out["tab-trans"][0] == "A"
     assert out["tab-rtd"][1] == "37.25"
     assert out["tab-two"][1] == "0.7017"
@@ -292,3 +294,106 @@ def test_kinetics_forms_fogler():
         named_table("p_A r\n1 2 3")
     rep = run_arrhenius("T 313 319 323 328 333\nk 0.00043 0.00103 0.00180 0.00355 0.00717", "1/s")
     assert rep.summary[0].startswith("Ea = 121.5 kJ/mol (Ea/R = 14612 K)")
+
+
+# Flowsheet tab
+
+def test_flowsheet_form_examples_fogler():
+    from easyreactors.tui.flowsheet import EXAMPLES, build_spec, run_flowsheet
+    from easyreactors.flowsheet import simulate, solve
+    ex = list(EXAMPLES.values())
+    eo = run_flowsheet(ex[0])
+    X = {r[0]: r[3] for r in eo.tables[-1][2]}
+    assert X["EO"] == pytest.approx(0.90, abs=0.005)
+    tk = to_si("800 gallon", "m^3") / 7.24e-3 * 0.311 / 60
+    assert eo.tables[-2][2][1][4].startswith(f"EO {tk / (1 + tk):.4g},")
+    # Same spec as the engine test for Fogler 5-2(c)
+    assert simulate(build_spec(ex[0])[0])["units"]["R1"]["X"]["EO"] == pytest.approx(0.684, abs=0.003)
+    sized = run_flowsheet(ex[1])
+    assert sized.tables[0][2][0][1] == pytest.approx(7.24e-3 * 0.8 / (0.311 / 60 * 0.2) * 1000, rel=1e-8)
+    R, k, Xr = 2.0, 0.1, 0.8
+    V = (R + 1) * math.log((1 + R * (1 - Xr)) / ((R + 1) * (1 - Xr))) / k
+    rec = run_flowsheet(ex[2])
+    assert rec.tables[0][2][0][1] == pytest.approx(V, rel=1e-6)
+    assert any(s.startswith("Recycle: torn at") for s in rec.summary)
+    opt = run_flowsheet(ex[3])
+    assert opt.tables[0][2][0][1] == pytest.approx(math.log(0.5 / 0.2) / (0.5 - 0.2), rel=1e-5)
+    assert "1.086 mol/L" in opt.summary[2]
+
+
+def test_flowsheet_form_all_solutions_and_errors():
+    from easyreactors.tui.flowsheet import EXAMPLES, FormError, SolveRow, run_flowsheet
+    d = replace(EXAMPLES["Fogler 8-3: PFR size for the most B"], mode="Solve for unknowns",
+                rows=[SolveRow("unknown", "R1.V", lo="0.01", hi="30"), SolveRow("spec", "C:s2:B", "0.9")])
+    rep = run_flowsheet(d)
+    sols = next(t for t in rep.tables if t[0].startswith("All 2 solutions"))[2]
+    CB = lambda t: 2 * 0.5 / (0.2 - 0.5) * (math.exp(-0.5 * t) - math.exp(-0.2 * t))
+    from scipy.optimize import brentq
+    exact = [brentq(lambda t: CB(t) - 0.9, 0.01, 3.05), brentq(lambda t: CB(t) - 0.9, 3.06, 30)]
+    assert [r[1] for r in sols] == pytest.approx(exact, rel=1e-6)
+    with pytest.raises(FormError, match="1 unknown"):
+        run_flowsheet(replace(d, rows=d.rows[:1]))
+    bad = replace(d, mode="Simulate")
+    with pytest.raises(FormError, match="V is required") as e:
+        run_flowsheet(bad)
+    assert e.value.unit == "R1"
+
+
+def test_flowsheet_sketch():
+    from easyreactors.tui.fsdraw import draw
+    assert draw([("F", "F1"), ("R", "R1"), ("P", "P1")], [("F", "R"), ("R", "P")]) == "[F1]──►[R1]──►[P1]"
+    par = draw([("F", "F1"), ("S", "S1"), ("A", "R1"), ("B", "R2"), ("M", "M1")],
+               [("F", "S"), ("S", "A"), ("S", "B"), ("A", "M"), ("B", "M")]).splitlines()
+    assert par == ["[F1]──►[S1]─┬──►[R1]─┬──►[M1]", "            │        │", "            └──►[R2]─┘"]
+    rec = draw([("F", "F1"), ("M", "M1"), ("R", "R1"), ("S", "S1"), ("P", "P1")],
+               [("F", "M"), ("M", "R"), ("R", "S"), ("S", "M"), ("S", "P")]).splitlines()
+    assert rec[0] == "[F1]──►[M1]──►[R1]──►[S1]─┬──►[P1]"
+    assert rec[1].index("▲") == rec[0].index("[M1]") + 1 and rec[1].rstrip()[-1] == "│"
+    assert rec[2].strip() == "└" + "─" * (rec[2].rindex("┘") - rec[2].index("└") - 1) + "┘"
+
+
+def test_flowsheet_tab_built_with_buttons():
+    import asyncio
+    from textual.widgets import DataTable, Input, Select, TabbedContent
+    from easyreactors.tui.app import EasyReactors
+    from easyreactors.tui.flowsheet import SolveRowBox, UnitBox
+
+    async def run():
+        app = EasyReactors()
+        async with app.run_test(size=(180, 60)) as pilot:
+            app.query_one(TabbedContent).active = "tab-flow"
+            await pilot.pause()
+            pane = app.pane()
+            for kind in ("Feed", "CSTR", "Product"):
+                await pane.add_unit(kind)
+                await pilot.pause()
+            feed = pane.boxes()[0]
+            feed.query_one("#v0", Input).value = "7.24 L/s"
+            feed.query_one("#comp", Input).value = "EO=8.05, W=27.8"
+            pane.query_one("#eq", Input).value = "EO + W > EG"
+            pane.query_one("#ref", Input).value = "EO"
+            pane.query_one("#orders", Input).value = "EO=1"
+            pane.query_one("#k", Input).value = "0.311 1/min"
+            pane.query_one("#mode", Select).value = "Solve for unknowns"
+            await pilot.pause()
+            await pane.add_row("unknown")
+            await pane.add_row("spec")
+            await pilot.pause()
+            unk, spec = pane.query(SolveRowBox)
+            unk.query_one(".target", Select).value = "R1.V"
+            unk.query_one(".s-value", Input).value = "1000"
+            spec.query_one(".target", Select).value = "X:EO"
+            spec.query_one(".s-value", Input).value = "0.8"
+            await pilot.pause()
+            links = [b.data().inlets for b in pane.boxes()]
+            sketch = str(pane.query_one("#fsketch").render())
+            await app.action_run()
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.2)
+            first = [str(c) for c in pane.results.query(DataTable).first().get_row_at(0)]
+        return links, sketch, first
+
+    links, sketch, first = asyncio.run(run())
+    assert links == [[], ["F1.out"], ["R1.out"]]
+    assert "[F1]──►[R1 CSTR]──►[P1]" in sketch
+    assert first == ["R1 · V", "5587", "L"]

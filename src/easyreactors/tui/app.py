@@ -2,6 +2,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.widgets import Footer, Header, TabbedContent, TabPane
 
+from .flowsheet import FlowsheetPane
 from .panes import (DiffusionPane, KineticsPane, NetworkPane, Pane, ReactorPane, RTDPane, TransientPane,
                     TwoParamPane)
 
@@ -42,6 +43,13 @@ Input > .input--placeholder { text-style: italic; color: $text-disabled; }
 DataTable { height: auto; max-height: 30; }
 ReactionsEditor, #rows, ReactionRow, FeedEditor, EnergyEditor, DropEditor { height: auto; }
 ReactionsEditor { margin: 0 0 1 0; }
+#units, .inlets, #srows, UnitBox, SolveRowBox { height: auto; }
+.srow { margin: 0; }
+.slbl { width: 11; padding: 0 1 0 0; color: $text-muted; }
+.srow Select { width: 1fr; }
+.sval { width: 12; margin-left: 1; }
+.s-remove { min-width: 3; margin-left: 1; }
+.box.unit.error { border: round $error; }
 """
 
 
@@ -59,6 +67,8 @@ class EasyReactors(App):
                 yield ReactorPane()
             with TabPane("Network", id="tab-network"):
                 yield NetworkPane()
+            with TabPane("Flowsheet", id="tab-flow"):
+                yield FlowsheetPane()
             with TabPane("Semibatch / Start-up", id="tab-trans"):
                 yield TransientPane()
             with TabPane("RTD", id="tab-rtd"):
