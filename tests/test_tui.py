@@ -397,3 +397,49 @@ def test_flowsheet_tab_built_with_buttons():
     assert links == [[], ["F1.out"], ["R1.out"]]
     assert "[F1]──►[R1 CSTR]──►[P1]" in sketch
     assert first == ["R1 · V", "5587", "L"]
+
+
+def test_flowsheet_tab_switching_examples_and_layout():
+    import asyncio
+    from textual.widgets import Button, Input, Select, TabbedContent
+    from easyreactors.tui.app import EasyReactors
+    from easyreactors.tui.compute import ReactionSpec
+    from easyreactors.tui.flowsheet import EXAMPLES, FormData, SolveRowBox, UnitData
+
+    gas = FormData([ReactionSpec("A + 0.5B > C", ref="A", orders="A=1/3, B=2/3", k="0.0141 mol/(kg*min*atm)",
+                                 basis="P")], per_mass=True,
+                   units=[UnitData("F1", "Feed", {"phase": "Gas", "T": "533", "P": "10", "comp": "A=8.17, B=4.09"}),
+                          UnitData("R1", "PBR", {"W": "16"}, ["F1.out"]),
+                          UnitData("P1", "Product", inlets=["R1.out"])])
+
+    async def run():
+        app = EasyReactors()
+        out = {}
+        async with app.run_test(size=(100, 36)) as pilot:
+            app.query_one(TabbedContent).active = "tab-flow"
+            await pilot.pause()
+            pane = app.pane()
+            for name in list(EXAMPLES) * 2:
+                pane.query_one("#ex", Select).value = name
+                await pilot.pause(0.3)
+                await app.workers.wait_for_complete()
+            out["loaded"] = [b.unit.name for b in pane.boxes()]
+            out["rows"] = [r.row.role for r in pane.query(SolveRowBox)]
+            await pane.load(EXAMPLES["Fogler 5-2(a): CSTR volume for X = 0.8"])
+            await pilot.pause(0.3)
+            out["free"] = pane.boxes()[1].query_one("#V", Input).placeholder
+            out["target_width"] = pane.query(SolveRowBox).first().query_one(".target", Select).size.width
+            await pane.load(gas)
+            await pilot.pause(0.3)
+            out["per_mass"] = pane.data().per_mass
+            await pilot.click(pane.boxes()[1].query_one(".u-remove", Button))
+            await pilot.pause(0.3)
+            out["after_remove"] = [b.data().inlets for b in pane.boxes()]
+        return out
+
+    out = asyncio.run(run())
+    assert out["loaded"] == ["F1", "R1", "P1"] and out["rows"] == ["vary"]
+    assert out["free"] == "? unknown (see Problem)"
+    assert out["target_width"] > 10
+    assert out["per_mass"]
+    assert out["after_remove"] == [[], [""]]

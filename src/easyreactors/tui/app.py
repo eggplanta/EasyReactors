@@ -44,12 +44,16 @@ DataTable { height: auto; max-height: 30; }
 ReactionsEditor, #rows, ReactionRow, FeedEditor, EnergyEditor, DropEditor { height: auto; }
 ReactionsEditor { margin: 0 0 1 0; }
 #units, .inlets, #srows, UnitBox, SolveRowBox { height: auto; }
-.srow { margin: 0; }
-.slbl { width: 11; padding: 0 1 0 0; color: $text-muted; }
-.srow Select { width: 1fr; }
-.sval { width: 12; margin-left: 1; }
-.s-remove { min-width: 3; margin-left: 1; }
+#sk-wrap { height: auto; scrollbar-size-horizontal: 1; }
+SolveRowBox { margin: 0 0 1 0; }
+.uhead { height: 1; }
+.about { width: 1fr; color: $text-muted; text-style: italic; }
+.u-remove, .s-remove { min-width: 3; margin-left: 1; }
+.sname { width: auto; padding: 0 1 0 0; color: $text-muted; }
+.sval { width: 1fr; margin-right: 2; }
+.sunit { width: auto; color: $text-muted; }
 .box.unit.error { border: round $error; }
+Input.free > .input--placeholder { color: $warning; text-style: italic; }
 """
 
 

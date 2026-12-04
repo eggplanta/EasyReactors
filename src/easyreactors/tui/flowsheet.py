@@ -2,7 +2,7 @@ from dataclasses import dataclass, field, replace
 
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, HorizontalScroll, Vertical
 from textual.widgets import Button, Input, Label, Select, Static
 
 from ..core import Arrhenius, Expression, MichaelisMenten, PowerLaw, Reversible, parse_equation
@@ -13,7 +13,7 @@ from .compute import ENERGY_MODES, ReactionSpec, Report, build_reaction
 from .fsdraw import draw
 from .panes import Pane
 from .parsing import amounts, human_k, k_unit, mapping, orders, quantity
-from .widgets import FeedEditor, ReactionsEditor, box, fmt, inp, options, row, sel
+from .widgets import FeedEditor, ReactionRow, ReactionsEditor, box, fmt, inp, options, row, sel
 from .widgets import value as _value
 
 KINDS = ["Feed", "CSTR", "PFR", "PBR", "Mixer", "Splitter", "Heater", "Product"]
@@ -564,6 +564,12 @@ def set_options(s: Select, choices: list[tuple[str, str]]) -> None:
         if keep in {v for _, v in choices}:
             s.value = keep
 
+ABOUT = {"Feed": "liquid or gas feed", "CSTR": "stirred tank", "PFR": "plug flow tube",
+         "PBR": "packed bed, rates per kg of catalyst", "Mixer": "mixes all inlets",
+         "Splitter": "splits one stream by fractions", "Heater": "sets the outlet temperature",
+         "Product": "process outlet"}
+FREE_HINT = {"unknown": "? unknown (see Problem)", "vary": "? varied (see Problem)"}
+
 UNIT_FIELDS = {
     "CSTR": [("V", "V [L]", "e.g. 800 gallon · 2 m3")],
     "PFR": [("V", "V [L]", "e.g. 500 · 2 m3")],
@@ -583,6 +589,8 @@ class UnitBox(Vertical):
 
     def compose(self) -> ComposeResult:
         u = self.unit
+        yield Horizontal(Static(Text(ABOUT[u.kind]), classes="about"),
+                         Button("✕", variant="error", classes="u-remove", compact=True), classes="uhead")
         with Vertical(classes="inlets"):
             for i in range(u.n_inlets()):
                 yield self._inlet(i)
@@ -599,7 +607,6 @@ class UnitBox(Vertical):
             ua = "UA [W/K]" if u.kind == "CSTR" else "Ua [W/m3/K]"
             yield row(ua, inp(u.get("Ua"), placeholder="heat transfer coefficient × area", id="Ua"), "u-Ua")
             yield row("Ta [K]", inp(u.get("Ta"), placeholder="coolant temperature", id="Ta"), "u-Ta")
-        yield Button("✕ Remove", variant="error", classes="small u-remove", compact=True)
 
     def _inlet(self, i: int) -> Horizontal:
         u = self.unit
@@ -629,6 +636,16 @@ class UnitBox(Vertical):
         if event.select.id == "energy":
             self.refresh_fields()
 
+    def mark_free(self, free: dict[str, str]) -> None:
+        for w in self.query(Input):
+            if w.id not in ("T", "P", "v0", "V", "W", "Ta"):
+                continue
+            if not hasattr(w, "hint0"):
+                w.hint0 = w.placeholder
+            role = free.get(w.id)
+            w.placeholder = FREE_HINT[role] if role else w.hint0
+            w.set_class(bool(role), "free")
+
     async def add_inlet(self) -> None:
         await self.query_one(".inlets").mount(self._inlet(len(self.query(".inlet"))))
 
@@ -652,9 +669,10 @@ class UnitBox(Vertical):
             set_options(s, choices)
 
 
-class SolveRowBox(Horizontal):
+class SolveRowBox(Vertical):
     FIELDS = {"unknown": ("guess", "min", "max"), "spec": ("=",), "vary": ("min", "max"),
               "constraint": ("min", "max")}
+    HINTS = {"guess": "optional", "min": "optional", "max": "optional", "=": "target value"}
 
     def __init__(self, data: SolveRow, choices: list[tuple[str, str]], units: dict[str, str]):
         super().__init__(classes="srow")
@@ -665,22 +683,24 @@ class SolveRowBox(Horizontal):
     def compose(self) -> ComposeResult:
         r = self.row
         valid = {v for _, v in self.choices}
-        yield Label(Text(ROLES[r.role]), classes="slbl")
-        yield sel(self.choices, prompt="choose…", value=r.target if r.target in valid else Select.NULL,
-                  classes="target")
+        hints = dict(self.HINTS, min="required", max="required") if r.role == "vary" else self.HINTS
+        yield Horizontal(Label(Text(ROLES[r.role]), classes="lbl"),
+                         sel(self.choices, prompt="choose…", value=r.target if r.target in valid else Select.NULL,
+                             classes="target"),
+                         Button("✕", variant="error", classes="s-remove", compact=True), classes="row")
         vals = {"guess": r.value, "=": r.value, "min": r.lo, "max": r.hi}
+        fields = []
         for f in self.FIELDS[r.role]:
-            yield inp(vals[f], classes=f"sval s-{'value' if f in ('guess', '=') else f}")
-        yield Button("✕", variant="error", classes="s-remove", compact=True)
+            fields += [Label(Text(f), classes="sname"),
+                       inp(vals[f], placeholder=hints[f], classes=f"sval s-{'value' if f in ('guess', '=') else f}")]
+        yield Horizontal(Label("", classes="lbl"), *fields, Label("", classes="sunit"), classes="row")
 
     def on_mount(self) -> None:
         self.update_hints()
 
     def update_hints(self) -> None:
         unit = self.units.get(value(self, ".target"), "")
-        tail = f" [{unit}]" if unit else ""
-        for f, w in zip(self.FIELDS[self.row.role], self.query(".sval").results(Input)):
-            w.placeholder = ("= target" if f == "=" else f) + tail
+        self.query_one(".sunit", Label).update(Text(f"[{unit}]" if unit else ""))
 
     def on_select_changed(self, event: Select.Changed) -> None:
         if "target" in event.select.classes:
@@ -706,7 +726,17 @@ class FlowsheetPane(Pane):
                   row("Example", sel(options(list(EXAMPLES)), prompt="load an example…", id="ex")),
                   *[Horizontal(*[Button(f"+ {k}", name=k, classes="small add-unit", compact=True) for k in group],
                                classes="palette") for group in (KINDS[:1] + KINDS[4:], KINDS[1:4])],
-                  Static("", id="fsketch", classes="drawing sketch"))
+                  HorizontalScroll(Static("", id="fsketch", classes="drawing sketch"), id="sk-wrap"))
+        yield Vertical(id="units")
+        yield box("Reactions",
+                  row("Rates per", sel([("Volume  (−r, mol/L/min)", "volume"),
+                                        ("Catalyst mass  (−r', mol/kg/min)", "mass")],
+                                       value="volume", allow_blank=False, id="rbasis")),
+                  ReactionsEditor())
+        yield box("Thermo", row("Cp [J/mol/K]", inp(placeholder="every species, inerts too: A=141, B=141",
+                                                    id="th-Cp")),
+                  row("T of ΔH [K]", inp(placeholder="reference T of ΔHrx (blank = 298.15)", id="th-Tref")),
+                  id="thermo")
         yield box("Problem",
                   row("Mode", sel(options(MODES), value="Simulate", allow_blank=False, id="mode")),
                   Vertical(id="srows"),
@@ -721,18 +751,9 @@ class FlowsheetPane(Pane):
                                               sel([], prompt="choose…", id="objective"), classes="multi"),
                       "p-objective"),
                   id="problem")
-        yield box("Reactions",
-                  row("Rates per", sel([("Volume  (−r, mol/L/min)", "volume"),
-                                        ("Catalyst mass  (−r', mol/kg/min)", "mass")],
-                                       value="volume", allow_blank=False, id="rbasis")),
-                  ReactionsEditor())
-        yield box("Thermo", row("Cp [J/mol/K]", inp(placeholder="every species, inerts too: A=141, B=141",
-                                                    id="th-Cp")),
-                  row("T of ΔH [K]", inp(placeholder="reference T of ΔHrx (blank = 298.15)", id="th-Tref")),
-                  id="thermo")
-        yield Vertical(id="units")
 
     _obj_choices: list = []
+    _loading = False
 
     def on_mount(self) -> None:
         self.refresh_all()
@@ -746,12 +767,12 @@ class FlowsheetPane(Pane):
         th = lambda k: value(self, f"#{k}")
         rows = [r.data() for r in self.query(SolveRowBox)]
         objective = value(self, "#objective")
-        return FormData([s for s in self.query_one(ReactionsEditor).specs() if s.equation.strip()], value(self, "#rbasis") == "mass",
-                        th("th-Cp"), th("th-Tref"), [b.data() for b in self.boxes()], value(self, "#mode"), rows,
+        specs = [s for s in self.query_one(ReactionsEditor).specs() if s.equation.strip()]
+        return FormData(specs, value(self, "#rbasis") == "mass", th("th-Cp"), th("th-Tref"), [b.data() for b in self.boxes()], value(self, "#mode"), rows,
                         value(self, "#sense"), objective)
 
     def refresh_all(self) -> None:
-        if not self.is_mounted:
+        if not self.is_mounted or self._loading:
             return
         data = self.data()
         for b in self.boxes():
@@ -776,9 +797,26 @@ class FlowsheetPane(Pane):
         self.query_one("#thermo").display = data.energy
         self.query_one(ReactionsEditor).set_energy(data.energy)
         self.query_one(ReactionsEditor).set_per_mass(data.per_mass)
-        out = self.query_one("#fsketch", Static)
-        out.display = bool(data.units)
-        out.update(Text(sketch(data)))
+        self.mark_free(data, kb)
+        self.query_one("#sk-wrap").display = bool(data.units)
+        self.query_one("#fsketch", Static).update(Text(sketch(data)))
+
+    def mark_free(self, data: FormData, kb: dict[str, Knob]) -> None:
+        free: dict[str, dict[str, str]] = {}
+        for r in active_rows(data):
+            if r.role in ("unknown", "vary") and r.target in kb:
+                path = kb[r.target].path
+                free.setdefault(path[1], {})[path[-1] if path[0] == "units" else "k"] = r.role
+        for b in self.boxes():
+            b.mark_free(free.get(b.unit.name, {}))
+        rows = [x for x in self.query(ReactionRow) if x.spec().equation.strip()]
+        for i, x in enumerate(rows, 1):
+            w = x.query_one("#k", Input)
+            if not hasattr(w, "hint0"):
+                w.hint0 = w.placeholder
+            role = free.get(f"r{i}", {}).get("k")
+            w.placeholder = FREE_HINT[role] if role else w.hint0
+            w.set_class(bool(role), "free")
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id in ("eq", "orders", "comp", "fractions", "Ea", "k"):
@@ -809,9 +847,10 @@ class FlowsheetPane(Pane):
         if u.n_inlets() and free:
             u.inlets = [free[-1]]
         all_units = data.units + [u]
-        await self.query_one("#units").mount(UnitBox(u, outlet_options(all_units, u.name)))
+        new = UnitBox(u, outlet_options(all_units, u.name))
+        await self.query_one("#units").mount(new)
         self.refresh_all()
-        self.query_one("#units").children[-1].scroll_visible()
+        self.call_after_refresh(new.scroll_visible, animate=False)
 
     async def add_row(self, role: str) -> None:
         data = self.data()
@@ -829,17 +868,25 @@ class FlowsheetPane(Pane):
         elif "add-row" in b.classes:
             await self.add_row(b.name)
         elif "u-remove" in b.classes:
-            await b.parent.remove()
+            await b.query_ancestor(UnitBox).remove()
             self.refresh_all()
         elif "u-addin" in b.classes:
-            await b.parent.add_inlet()
+            await b.query_ancestor(UnitBox).add_inlet()
             self.refresh_all()
         elif "s-remove" in b.classes:
-            await b.parent.remove()
+            await b.query_ancestor(SolveRowBox).remove()
         else:
             await super().on_button_pressed(event)
 
     async def load(self, data: FormData) -> None:
+        self._loading = True
+        try:
+            await self._load(data)
+        finally:
+            self._loading = False
+        self.refresh_all()
+
+    async def _load(self, data: FormData) -> None:
         self.query_one("#rbasis", Select).value = "mass" if data.per_mass else "volume"
         await self.query_one(ReactionsEditor).load(data.reactions or [ReactionSpec("")])
         self.query_one("#th-Cp", Input).value = data.Cp
@@ -862,7 +909,6 @@ class FlowsheetPane(Pane):
             obj.set_options(o_choices)
             if data.objective in outs:
                 obj.value = data.objective
-        self.refresh_all()
 
     async def example(self) -> None:
         name = value(self, "#ex") or next(iter(EXAMPLES))
