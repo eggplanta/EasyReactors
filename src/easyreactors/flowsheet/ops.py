@@ -187,6 +187,7 @@ class Reactor(Op):
     rho_b: float | None = None
     alpha: float = 0.0
     heat: Heat | None = None
+    light: bool = False
 
     @classmethod
     def build(cls, name, d, path, ctx):
@@ -225,7 +226,7 @@ class Reactor(Op):
                 i = m.pick(ss)
                 res = ss.states[i]
             else:
-                ss, i, res = None, None, m.simulate(feed, self.size)
+                ss, i, res = None, None, m.simulate(feed, self.size, n_points=2 if self.light else 200)
         except (ValueError, RuntimeError) as e:
             raise SpecError(self.path, str(e)) from None
         rep = self.report(feed, res, ss, i) if final else {}
@@ -245,7 +246,7 @@ class Reactor(Op):
                                      "X": {s: st.conversion(s) for s in rep["X"]}}
                                     for st, ok in zip(ss.states, ss.stable)]
             rep["selected"] = selected
-        else:
+        elif not self.light:
             prof = {"axis": size_key, "x": res.axis.tolist(),
                     "F": {s: res.profile(s).tolist() for s in res.species}}
             for k in ("T", "p"):

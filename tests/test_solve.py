@@ -182,3 +182,45 @@ def test_solve_without_variables_just_simulates():
     r = solve(one_reactor("cstr", "2 L", series_rx()))
     assert r["status"] == "simulated"
     assert r["result"]["overall"]["X"]["A"] == pytest.approx(0.5)
+
+
+def equal_split_spec(**objective):
+    k, X = 0.1, 0.9
+    rx = {"r1": {"equation": "A -> B", "rate": {"model": "power", "k": k, "orders": {"A": 1}}}}
+    return {"reactions": rx,
+            "units": {"F": {"type": "feed", "v0": 1, "T": 300, "C": {"A": 1}},
+                      "R1": {"type": "cstr", "V": {"vary": True, "min": 1, "max": 200}},
+                      "R2": {"type": "cstr", "V": {"vary": True, "min": 1, "max": 200}},
+                      "R3": {"type": "cstr", "V": {"unknown": True, "min": 1, "max": 400}},
+                      "P": {"type": "product"}},
+            "streams": {"s1": ["F.out", "R1.in"], "s2": ["R1.out", "R2.in"], "s3": ["R2.out", "R3.in"],
+                        "s4": ["R3.out", "P.in"]},
+            "specs": [{"var": "overall.X.A", "value": X}],
+            "objective": {"minimize": "units.R1.V + units.R2.V + units.R3.V", **objective}}
+
+
+@pytest.mark.parametrize("extra", [{}, {"global": True}])
+def test_three_equal_cstrs_minimize_total_volume(extra):
+    r = solve(equal_split_spec(**extra))
+    V = (10 ** (1 / 3) - 1) / 0.1
+    for name in ("units.R1.V", "units.R2.V", "units.R3.V"):
+        assert V_of(r, name) == pytest.approx(V, rel=1e-5)
+
+
+def test_global_flag_must_be_boolean():
+    with pytest.raises(SpecError, match="objective.global"):
+        solve(equal_split_spec(**{"global": "yes"}))
+
+
+def test_two_pfr_optimum_matches_single_pfr_and_keeps_full_profiles():
+    spec = {"reactions": series_rx(),
+            "units": {"F": {"type": "feed", "v0": "1 L/h", "T": 300, "C": {"A": "2 mol/L"}},
+                      "R1": {"type": "pfr", "V": {"vary": True, "min": "0.01 L", "max": "10 L"}},
+                      "R2": {"type": "pfr", "V": {"vary": True, "min": "0.01 L", "max": "10 L"}},
+                      "P": {"type": "product"}},
+            "streams": {"s1": ["F.out", "R1.in"], "s2": ["R1.out", "R2.in"], "s3": ["R2.out", "P.in"]},
+            "objective": {"maximize": "streams.s3.F.B"}}
+    r = solve(spec)
+    total = V_of(r, "units.R1.V") + V_of(r, "units.R2.V")
+    assert total == pytest.approx(math.log(K1 / K2) / (K1 - K2), rel=1e-5)
+    assert len(r["result"]["units"]["R1"]["profile"]["x"]) == 200

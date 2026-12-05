@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import brentq, minimize, minimize_scalar, root
+from scipy.optimize import Bounds, NonlinearConstraint, brentq, minimize, minimize_scalar, root, shgo
 from scipy.stats import qmc
 
 from ..units import Q_
@@ -201,11 +201,15 @@ class Problem:
     def _objective(self, d):
         if d is None:
             return None
-        obj(d, "objective", {"maximize", "minimize"})
-        if len(d) != 1:
+        obj(d, "objective", {"maximize", "minimize", "global"})
+        self.global_search = d.get("global", False)
+        if not isinstance(self.global_search, bool):
+            raise SpecError("objective.global", "expected true or false")
+        senses = [k for k in d if k in ("maximize", "minimize")]
+        if len(senses) != 1:
             raise SpecError("objective", 'use {"maximize": "..."} or {"minimize": "..."}')
-        (sense, text), = d.items()
-        return sense, Expr(text, sub("objective", sense))
+        sense = senses[0]
+        return sense, Expr(d[sense], sub("objective", sense))
 
     def _check_dof(self):
         unknown = [v for v in self.vars if v.kind == "unknown"]
@@ -224,17 +228,20 @@ class Problem:
                 if v.lo is None or v.hi is None:
                     raise SpecError(v.name, "optimization needs min and max for every variable")
 
-    def run(self, x) -> dict | None:
+    def run(self, x, full: bool = False) -> dict | None:
         key = tuple(float(v) for v in x)
-        if key not in self.cache:
+        if full or key not in self.cache:
             s = copy.deepcopy(self.base)
             for var, val in zip(self.vars, key):
                 put(s, var.path, var.spec_value(val))
             try:
-                self.cache[key] = Flowsheet.from_spec(s).simulate()
+                r = Flowsheet.from_spec(s).simulate(profiles=full)
             except FAILURES as e:
                 self.error = e
-                self.cache[key] = None
+                r = None
+            if full:
+                return r
+            self.cache[key] = r
         return self.cache[key]
 
     def residuals(self, x) -> np.ndarray | None:
@@ -247,7 +254,7 @@ class Problem:
         if not self.vars:
             if self.specs or self.constraints:
                 raise SpecError("specs", "specs and constraints need unknown or vary variables")
-            r = self.run(())
+            r = self.run((), full=True)
             if r is None:
                 raise self.error
             return {"status": "simulated", "variables": {}, "result": r, "evaluations": 1}
@@ -375,20 +382,39 @@ class Problem:
 
         cons = ([{"type": "eq", "fun": eq}] if self.specs else []) + \
                ([{"type": "ineq", "fun": ineq}] if self.constraints else [])
-        starts = [np.array([v.to_unit(v.guess) if v.guess is not None else 0.5 for v in vs])]
-        starts += list(qmc.Sobol(len(vs), seed=0).random(4))
+        nl_cons = ([NonlinearConstraint(eq, 0, 0)] if self.specs else []) + \
+                  ([NonlinearConstraint(ineq, 0, np.inf)] if self.constraints else [])
+        bounds = [(0, 1)] * len(vs)
+        z0 = np.array([v.to_unit(v.guess) if v.guess is not None else 0.5 for v in vs])
+        f0 = f(z0)
+        scale[0] = abs(f0) if np.isfinite(f0) and f0 != 0 else 1.0
         best = None
-        for z0 in starts:
-            f0 = f(z0)
-            scale[0] = abs(f0) if np.isfinite(f0) and f0 != 0 else 1.0
-            sol = minimize(fs, z0, method="SLSQP", bounds=[(0, 1)] * len(vs), constraints=cons,
-                           options={"ftol": 1e-12, "maxiter": 300})
-            z = np.clip(sol.x, 0, 1)
+
+        def consider(z, converged=True) -> bool:
+            nonlocal best
+            z = np.clip(z, 0, 1)
             val = f(z)
             feasible = (not self.specs or np.abs(eq(z)).max() < 1e-6) and \
                        (not self.constraints or ineq(z).min() > -1e-6)
             if np.isfinite(val) and feasible and (best is None or val < best[0]):
                 best = (val, z)
+            return converged and np.isfinite(val) and feasible
+
+        def slsqp(z):
+            sol = minimize(fs, z, method="SLSQP", bounds=bounds, constraints=cons,
+                           options={"ftol": 1e-12, "maxiter": 300})
+            return consider(sol.x, sol.success)
+
+        # SLSQP from the guess; COBYQA and more starts only if it fails
+        if self.global_search:
+            sol = shgo(fs, bounds, constraints=cons or None, n=32, sampling_method="sobol")
+            consider(sol.x)
+            slsqp(np.clip(sol.x, 0, 1))
+        elif not slsqp(z0):
+            consider(minimize(fs, z0, method="COBYQA", bounds=Bounds(0, 1), constraints=nl_cons,
+                              options={"maxfev": 600, "final_tr_radius": 1e-9}).x)
+            for z in qmc.Sobol(len(vs), seed=0).random(2):
+                slsqp(z)
         if best is None:
             raise SpecError("objective", "no feasible point found" + (f" (last error: {self.error})"
                                                                       if self.error else ""))
@@ -397,7 +423,9 @@ class Problem:
     # Output
 
     def _finish(self, status, x) -> dict:
-        r = self.run(x)
+        r = self.run(x, full=True)
+        if r is None:
+            raise self.error
         out = {"status": status, "variables": {v.name: _report_var(v, xi) for v, xi in zip(self.vars, x)},
                "specs": [{"var": s["expr"].text, "target": s["value"], "value": s["expr"](r)} for s in self.specs],
                "result": r, "evaluations": len(self.cache)}

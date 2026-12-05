@@ -169,8 +169,11 @@ class Flowsheet:
         return replace(feeds[0], F={s: 0.0 for s in self.species}, T=T,
                        v0=0.0 if feeds[0].phase == "liquid" else None)
 
-    def simulate(self, tol: float = 1e-9) -> dict:
-        info = {"converged": True, "iterations": 0, "tears": list(self.tears)}
+    def simulate(self, tol: float = 1e-9, profiles: bool = True) -> dict:
+        for op in self.ops.values():
+            if hasattr(op, "light"):
+                op.light = not profiles
+        info ={"converged": True, "iterations": 0, "tears": list(self.tears)}
         tears = {}
         if self.tears:
             tears, info = self._solve_tears(tol)
