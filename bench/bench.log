@@ -1,0 +1,18 @@
+61 done, 110 to run
+[1/110 6s] PFR-recycle              slsqp-1start           fast ok              3.0s obj=0.0003016019574773163
+[2/110 15s] PFR-recycle              slsqp-ms3              fast ok             11.8s obj=0.00030160195753708123
+[3/110 26s] PFR-recycle              current(solve)         fast ok             23.6s obj=0.00030160195748025516
+[4/110 29s] PFR-recycle              trust-constr           fast ok             11.6s obj=0.0003015898514882452
+[5/110 35s] PFR-recycle              cobyqa                 fast ok              6.1s obj=0.00030160195748019265
+[6/110 43s] PFR-recycle              slsqp-ms9              fast ok             34.9s obj=0.00030160195753708123
+[7/110 48s] PFR-recycle              cobyla                 fast ok             16.4s obj=0.00030160195748015584
+[8/110 59s] PFR-recycle              nelder-mead(penalty)   fast ok             13.7s obj=0.0003016019574803549
+[9/110 64s] PFR-recycle              lbfgsb(penalty)        fast ok             13.3s obj=0.00030160195748013774
+[10/110 85s] PFR-recycle              DE-coarse+slsqp        fast ok             18.7s obj=0.00030160195748018127
+[11/110 128s] PFR-recycle              powell(penalty)        fast timeout        90.1s obj=None
+[12/110 138s] PFR-recycle              shgo                   fast ok              7.4s obj=0.0003016019574801769
+[13/110 152s] PFR-recycle              diff-evolution         fast timeout        90.1s obj=None
+[14/110 155s] PFR-recycle              grid+slsqp             fast ok             14.8s obj=0.0003016019575332057
+[15/110 179s] PFR-recycle              dual-annealing         fast timeout        90.3s obj=None
+/home/daniel/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/lib/python3.12/multiprocessing/resource_tracker.py:279: UserWarning: resource_tracker: There appear to be 5 leaked semaphore objects to clean up at shutdown
+  warnings.warn('resource_tracker: There appear to be %d '

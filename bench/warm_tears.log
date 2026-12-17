@@ -1,0 +1,8 @@
+cold slsqp-1start       1.93s sims=  32 G-evals/sim= 14.8 obj=0.000301601957477 x=[3.054316, 0.0]
+cold slsqp-ms3          7.16s sims= 114 G-evals/sim= 15.5 obj=0.000301601957537 x=[3.0543, 0.0]
+cold cobyqa             3.57s sims=  55 G-evals/sim= 15.4 obj=0.00030160195748 x=[3.0543, 0.0]
+cold current(solve)    14.07s sims= 225 G-evals/sim= 14.9 obj=0.00030160195748 x=[3.054301, 0.0]
+warm slsqp-1start       3.92s sims=  64 G-evals/sim= 14.3 obj=0.000301601957458 x=[3.05434, 0.0]
+warm slsqp-ms3          9.24s sims= 136 G-evals/sim= 16.5 obj=0.00030160195748 x=[3.0543, 0.0]
+warm cobyqa             5.06s sims=  55 G-evals/sim= 22.1 obj=0.00030160195748 x=[3.0543, 0.0]
+warm current(solve)    13.99s sims= 208 G-evals/sim= 15.9 obj=0.000301601957537 x=[3.054307, 0.0]

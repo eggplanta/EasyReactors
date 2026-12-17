@@ -1,0 +1,7 @@
+multi-autocat found 20 in 83 tries
+multi-inhib found 20 in 3686 tries
+40 systems per kind; multiple steady states (reference): series-1st=0, parallel-frac=0, autocatalytic=1, inhibition=0, 3rx-network=0, multi-autocat=20, multi-inhib=20
+strategy               series-1st  parallel-frac  autocatalytic     inhibition    3rx-network  multi-autocat    multi-inhib   total  missed(n)
+hybr-32 (atual)         0.54s/0        0.53s/0        1.36s/0        1.68s/0        1.30s/0        0.45s/0        1.11s/0     6.96s  0
+hybr-64                 1.01s/0        1.01s/0        2.66s/0        3.31s/0        2.58s/0        0.88s/0        2.20s/0    13.65s  0
+hybr-128                1.96s/0        1.94s/0        5.29s/0        6.53s/0        5.04s/0        1.70s/0        4.40s/0    26.86s  0
